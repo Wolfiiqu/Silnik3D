@@ -1,32 +1,41 @@
 #pragma once
 
+#include <string>
+
 struct GLFWwindow;
 
+// Okno GLFW + kontekst OpenGL 3.3 Core.
 class Window {
 public:
-    Window(int width, int height, const char* title);
+    Window(int width, int height, const std::string& title);
     ~Window();
 
-    // Zwraca true, jeśli użytkownik kliknął "X" lub wcisnął ESC
-    bool shouldClose() const;
-    
-    // Podmienia bufory (wyświetla nowo narysowaną klatkę)
-    void swapBuffers() const;
-    
-    // Pobiera zdarzenia (klawiatura, mysz, itp.)
-    void pollEvents() const;
-    
-    // Ustawia tytuł okna (przydatne do wyświetlania FPS)
-    void setTitle(const char* title) const;
+    Window(const Window&) = delete;
+    Window& operator=(const Window&) = delete;
 
-    // Zwraca surowy wskaźnik do okna GLFW (przydatne dla Input i Renderera)
+    bool isValid() const { return m_window != nullptr; }
+
+    bool shouldClose() const;
+    void requestClose();
+    void pollEvents();
+    void swapBuffers();
+
+    void setTitle(const std::string& title);
+    void setVSync(bool enabled);
+    bool isVSyncEnabled() const { return m_vsync; }
+    void toggleVSync() { setVSync(!m_vsync); }
+
     GLFWwindow* getNativeWindow() const { return m_window; }
 
-    int getWidth() const { return m_width; }
-    int getHeight() const { return m_height; }
+    int getWidth() const;
+    int getHeight() const;
+    float getAspectRatio() const;
+
+    void setCursorCaptured(bool captured);
+    bool isCursorCaptured() const { return m_cursorCaptured; }
 
 private:
-    GLFWwindow* m_window;
-    int m_width;
-    int m_height;
+    GLFWwindow* m_window = nullptr;
+    bool m_vsync = true;
+    bool m_cursorCaptured = false;
 };

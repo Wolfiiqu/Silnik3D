@@ -1,139 +1,93 @@
 #include "core/Application.h"
-#include "scene/Primitives.h" // Dodane
+
 #include <glad/glad.h>
 #include <GLFW/glfw3.h>
+
 #include <iostream>
-#include <glm/gtc/matrix_transform.hpp> // Dodane do macierzy
+#include <sstream>
 
-Application::Application()
-    : m_baseTitle("Silnik 3D"), m_titleUpdateTimer(0.0)
-{
-    if (!glfwInit()) return;
-    m_window = std::make_unique<Window>(800, 600, m_baseTitle.c_str());
-    m_camera = std::make_unique<Camera>(glm::vec3(0.0f, 0.0f, 3.0f));
-    // --- INICJALIZACJA SHADERA ---
-    m_basicShader = std::make_unique<Shader>();
-
-    // Prosty shader wierzchołków (Vertex Shader)
-    const char* vShaderSrc = R"(
-        #version 330 core
-        layout (location = 0) in vec3 aPos;
-        layout (location = 1) in vec3 aNormal;
-
-        uniform mat4 uModel;
-        uniform mat4 uView;
-        uniform mat4 uProjection;
-
-        out vec3 Normal;
-        out vec3 FragPos;
-
-        void main() {
-            // Pozycja wierzchołka w przestrzeni świata
-            FragPos = vec3(uModel * vec4(aPos, 1.0));
-            // Normalna przekształcona macierzą modelu (na razie zakładamy brak skalowania niejednorodnego)
-            Normal = mat3(transpose(inverse(uModel))) * aNormal;
-
-            gl_Position = uProjection * uView * vec4(FragPos, 1.0);
-        }
-    )";
-
-    // Prosty shader pikseli (Fragment Shader) - kolor pomarańczowy
-    const char* fShaderSrc = R"(
-        #version 330 core
-        out vec4 FragColor;
-        void main() {
-            FragColor = vec4(1.0f, 0.5f, 0.2f, 1.0f);
-        }
-    )";
-
-    if (!m_basicShader->loadFromSource(vShaderSrc, fShaderSrc)) {
-        std::cerr << "Nie udalo sie zaladowac shaderow!\n";
+Application::Application(int width, int height, const std::string& title)
+    : m_baseTitle(title) {
+    if (!glfwInit()) {
+        std::cerr << "[Application] Nie udalo sie zainicjalizowac GLFW.\n";
+        return;
     }
 
-    // --- INICJALIZACJA SIATKI ---
-    m_cubeMesh = std::make_unique<Mesh>();
-    std::vector<float> vertices;
-    std::vector<unsigned int> indices;
-    Primitives::generateCube(vertices, indices);
-    m_cubeMesh->setup(vertices, indices);
+    m_window = std::make_unique<Window>(width, height, title);
+    if (!m_window->isValid()) {
+        std::cerr << "[Application] Okno jest nieprawidlowe - koncze.\n";
+        return;
+    }
+
+    m_input.attach(m_window->getNativeWindow());
+
+    m_renderer = std::make_unique<Renderer>();
+    if (!m_renderer->initialize()) {
+        std::cerr << "[Application] Renderer nie zostal zainicjalizowany.\n";
+        return;
+    }
+
+    m_renderer->setViewport(m_window->getWidth(), m_window->getHeight());
+    m_lastWidth = m_window->getWidth();
+    m_lastHeight = m_window->getHeight();
 }
 
 Application::~Application() {
+    // Kolejnosc ma znaczenie: najpierw zasoby OpenGL, potem okno, na koncu GLFW.
+    m_renderer.reset();
+    m_window.reset();
     glfwTerminate();
 }
 
 void Application::run() {
-    if (!m_window || !m_window->getNativeWindow()) return;
+    if (!m_window || !m_window->isValid() || !m_renderer) {
+        return;
+    }
+
+    onStart();
+
     while (!m_window->shouldClose()) {
-        m_input.setCursorDisabled(true);
-        m_time.update();
-        m_input.update(m_window->getNativeWindow());
-        update();
-        render();
         m_window->pollEvents();
+        m_input.update();
+
+        // Domyslnie ESC zamyka aplikacje. Demo moze przechwycic klawisz
+        // w onUpdate, jesli chce inne zachowanie.
+        if (m_input.wasKeyPressed(GLFW_KEY_ESCAPE)) {
+            m_window->requestClose();
+        }
+
+        m_time.update();
+
+        const int width = m_window->getWidth();
+        const int height = m_window->getHeight();
+        if (width != m_lastWidth || height != m_lastHeight) {
+            m_lastWidth = width;
+            m_lastHeight = height;
+            onResize(width, height);
+        }
+
+        m_renderer->setViewport(width, height);
+        onUpdate(static_cast<float>(m_time.getDeltaTime()));
+        onRender();
+
         m_window->swapBuffers();
 
-        m_titleUpdateTimer += m_time.getDeltaTime();
-        if (m_titleUpdateTimer >= 0.5) {
-            std::string newTitle = m_baseTitle + " | FPS: " + std::to_string((int)m_time.getFPS());
-            m_window->setTitle(newTitle.c_str());
-            m_titleUpdateTimer = 0.0;
+        m_titleTimer += m_time.getDeltaTime();
+        if (m_titleTimer >= 0.25) {
+            m_titleTimer = 0.0;
+            updateWindowTitle();
         }
     }
 }
 
-void Application::update() {
-    float dt = m_time.getDeltaTime();
-
-    // Ruch klawiaturą
-    if (m_input.isKeyPressed(GLFW_KEY_W)) m_camera->moveForward(dt);
-    if (m_input.isKeyPressed(GLFW_KEY_S)) m_camera->moveBackward(dt);
-    if (m_input.isKeyPressed(GLFW_KEY_A)) m_camera->moveLeft(dt);
-    if (m_input.isKeyPressed(GLFW_KEY_D)) m_camera->moveRight(dt);
-
-    // Ruch myszą (tylko jeśli kursor jest wyłączony)
-    double xpos, ypos;
-    m_input.getMousePosition(xpos, ypos);
-
-    static double lastX = 0, lastY = 0;
-    static bool firstMouse = true;
-
-    if (firstMouse) {
-        lastX = xpos; lastY = ypos; firstMouse = false;
+void Application::updateWindowTitle() {
+    if (!m_window) {
+        return;
     }
-
-    float xoffset = xpos - lastX;
-    float yoffset = lastY - ypos; // odwrócone, bo y rośnie w dół
-    lastX = xpos; lastY = ypos;
-
-    m_camera->processMouseMovement(xoffset, yoffset);
-}
-
-void Application::render() {
-    glClearColor(0.1f, 0.2f, 0.15f, 1.0f);
-    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-
-    // --- RYSOWANIE SZEŚCIANU ---
-    if (m_basicShader && m_cubeMesh) {
-        m_basicShader->use();
-
-        glm::mat4 model = glm::mat4(1.0f);
-        model = glm::rotate(model, glm::radians(45.0f), glm::vec3(0.5f, 1.0f, 0.0f));
-
-        glm::mat4 view = m_camera->getViewMatrix();
-        float aspect = (float)m_window->getWidth() / (float)m_window->getHeight();
-        glm::mat4 projection = m_camera->getProjectionMatrix(aspect);
-
-        m_basicShader->setMat4("uModel", model);
-        m_basicShader->setMat4("uView", view);
-        m_basicShader->setMat4("uProjection", projection);
-
-        // --- NOWE: Ustawienia oświetlenia ---
-        m_basicShader->setVec3("uLightPos", glm::vec3(2.0f, 3.0f, 2.0f));   // Pozycja światła
-        m_basicShader->setVec3("uLightColor", glm::vec3(1.0f, 1.0f, 1.0f)); // Białe światło
-        m_basicShader->setVec3("uObjectColor", glm::vec3(1.0f, 0.5f, 0.2f)); // Pomarańczowy obiekt
-        m_basicShader->setVec3("uViewPos", m_camera->getPosition());          // Pozycja kamery
-
-        m_cubeMesh->draw();
-    }
+    std::ostringstream stream;
+    stream << m_baseTitle
+           << " | FPS: " << static_cast<int>(m_time.getFPS())
+           << " | VSync: " << (m_window->isVSyncEnabled() ? "ON" : "OFF")
+           << " | " << m_window->getWidth() << 'x' << m_window->getHeight();
+    m_window->setTitle(stream.str());
 }

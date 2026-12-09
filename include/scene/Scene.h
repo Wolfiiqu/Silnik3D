@@ -1,14 +1,26 @@
-//
-// Created by user on 09.12.2026.
-//
+#pragma once
 
-#ifndef PROJEKTGRAFIKI3D_SCENE_H
-#define PROJEKTGRAFIKI3D_SCENE_H
+#include "scene/Node.h"
 
+#include <string>
 
-class Scene
-{
+class Renderer;
+
+// Kontener grafu sceny. Posiada korzen i udostepnia operacje update/render.
+class Scene {
+public:
+    explicit Scene(std::string name = "Scene");
+
+    Node& getRoot() { return m_root; }
+    const Node& getRoot() const { return m_root; }
+
+    void update(float deltaTime);
+    void render(Renderer& renderer) const;
+    void clear();
+
+    const std::string& getName() const { return m_name; }
+
+private:
+    std::string m_name;
+    Node m_root;
 };
-
-
-#endif //PROJEKTGRAFIKI3D_SCENE_H
